@@ -169,6 +169,10 @@ describe('v4 mint calldata review', () => {
     expect(decoded.tickLower).toBe(baseParams.tickLower);
     expect(decoded.tickUpper).toBe(baseParams.tickUpper);
     expect(decoded.liquidity).toBe(baseParams.liquidity);
+    // Worst-case amounts after a 0.5% price move, against 2,996 of each token at the current price.
+    expect(decoded).toMatchObject({ amount0Max: 5_505n, amount1Max: 5_493n });
+    const exact = buildV4MintPositionTransaction({ ...baseParams, slippageToleranceBps: 0 });
+    expect(reviewV4MintPositionCalldata(exact.data, expected)).toMatchObject({ amount0Max: 2_996n, amount1Max: 2_996n });
     expect(decoded.owner.toLowerCase()).toBe(recipient.toLowerCase());
     expect(decoded.hookData).toBe('0x');
     expect(decoded.deadline).toBe(baseParams.deadlineSeconds);
@@ -308,10 +312,16 @@ describe('v4 mint with a Permit2 batch approval', () => {
     const material = buildV4MintPositionTransaction({ ...baseParams, batchPermit });
     const expected = { currency0: token.address as Address, currency1: other.address as Address, fee: pool.fee, tickSpacing: pool.tickSpacing, hooks, recipient, modelledHookPermissions };
     expect(() => reviewV4MintPositionCalldata(material.data, expected)).toThrow(/no expected approval/);
-    expect(() => reviewV4MintPositionCalldata(material.data, {
-      ...expected,
-      batchPermit: { owner: batchPermit.owner, spender: batchPermit.permitBatch.spender, sigDeadline: batchPermit.permitBatch.sigDeadline, details: [{ ...batchPermit.permitBatch.details[0]!, amount: 1n }] },
-    })).toThrow(/does not match what was expected/);
+    const approval = { owner: batchPermit.owner, spender: batchPermit.permitBatch.spender, sigDeadline: batchPermit.permitBatch.sigDeadline, details: batchPermit.permitBatch.details };
+    expect(() => reviewV4MintPositionCalldata(material.data, { ...expected, batchPermit: approval })).not.toThrow();
+    for (const change of [
+      { owner: positionManager },
+      { spender: recipient },
+      { sigDeadline: approval.sigDeadline - 1n },
+      { details: approval.details.map((detail, i) => i === 0 ? { ...detail, amount: 1n } : detail) },
+    ]) {
+      expect(() => reviewV4MintPositionCalldata(material.data, { ...expected, batchPermit: { ...approval, ...change } })).toThrow(/does not match what was expected/);
+    }
   });
 
   it('rejects a calldata permit with a repeated token, caught by the pool-membership self-check', () => {
@@ -391,6 +401,8 @@ describe('v4 position removal', () => {
     expect(reviewed).toMatchObject({
       tokenId: 42n,
       liquidityRemoved: 250_000n,
+      amount0Min: 126n,
+      amount1Min: 123n,
       hookData: '0x1234',
       burned: false,
       deadline: removeParams.deadlineSeconds,
@@ -512,6 +524,8 @@ describe('v4 position increase', () => {
     expect(reviewV4IncreasePositionCalldata(material.data, expected)).toMatchObject({
       tokenId: 42n,
       liquidityAdded: 250_000n,
+      amount0Max: 1_377n,
+      amount1Max: 1_374n,
       hookData: '0x1234',
       batchPermitOwner: recipient,
       deadline: increaseParams.deadlineSeconds,
@@ -523,6 +537,14 @@ describe('v4 position increase', () => {
     expect(() => reviewV4IncreasePositionCalldata(material.data, { ...expected, tokenId: 43n })).toThrow(/different position/);
     expect(() => reviewV4IncreasePositionCalldata(material.data, { ...expected, currency1: recipient })).toThrow(/different currency pair/);
     expect(() => reviewV4IncreasePositionCalldata(material.data, { ...expected, batchPermit: undefined })).toThrow(/no expected approval/);
+    for (const change of [
+      { owner: positionManager },
+      { spender: recipient },
+      { sigDeadline: expected.batchPermit.sigDeadline - 1n },
+      { details: expected.batchPermit.details.map((detail, i) => i === 0 ? { ...detail, amount: 1n } : detail) },
+    ]) {
+      expect(() => reviewV4IncreasePositionCalldata(material.data, { ...expected, batchPermit: { ...expected.batchPermit, ...change } })).toThrow(/does not match what was expected/);
+    }
     expect(() => buildV4IncreasePositionTransaction({ ...increaseParams, liquidityToAdd: 0n })).toThrow();
     expect(() => buildV4IncreasePositionTransaction({ ...increaseParams, modelledHookPermissions: undefined })).toThrow();
   });

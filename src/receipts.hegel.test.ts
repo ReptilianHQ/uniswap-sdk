@@ -36,6 +36,8 @@ describe('Uniswap v3 receipt properties', () => {
       expect(findV3MintedPositionTokenId({ logs: [log], manager, recipient })).toBe(tokenId);
       expect(codeOf(() => findV3MintedPositionTokenId({ logs: [{ ...log, address: otherAddress(manager) }], manager, recipient }))).toBe('EVENT_NOT_FOUND');
       expect(codeOf(() => findV3MintedPositionTokenId({ logs: [log], manager, recipient: otherAddress(recipient) }))).toBe('EVENT_NOT_FOUND');
+      const transferTopics = encodeEventTopics({ abi: v3PositionManagerEventAbi, eventName: 'Transfer', args: { from: otherAddress(recipient), to: recipient, tokenId } });
+      expect(codeOf(() => findV3MintedPositionTokenId({ logs: [{ ...log, topics: transferTopics }], manager, recipient }))).toBe('EVENT_NOT_FOUND');
     }, SETTINGS);
   });
 
@@ -57,7 +59,10 @@ describe('Uniswap v3 receipt properties', () => {
         topics: encodeEventTopics({ abi: v3PositionManagerEventAbi, eventName: 'Collect', args: { tokenId } }),
         data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }, { type: 'uint256' }], [recipient, amount0, amount1]),
       };
+      const otherTokenId = tokenId === 1n ? 2n : tokenId - 1n;
       expect(summarizeV3PositionReceipt({ logs: [
+        { ...increase, topics: encodeEventTopics({ abi: v3PositionManagerEventAbi, eventName: 'IncreaseLiquidity', args: { tokenId: otherTokenId } }) },
+        { ...collect, topics: encodeEventTopics({ abi: v3PositionManagerEventAbi, eventName: 'Collect', args: { tokenId: otherTokenId } }) },
         { ...increase, address: otherAddress(manager) },
         { ...collect, data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }, { type: 'uint256' }], [otherAddress(recipient), amount0, amount1]) },
         increase,

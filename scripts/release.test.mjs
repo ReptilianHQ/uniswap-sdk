@@ -16,7 +16,9 @@ test('standalone owner uses the shared publisher and the public npm registry', (
   const workflow = readFileSync(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
   assert.match(workflow, /git merge-base --is-ancestor HEAD refs\/remotes\/origin\/main/);
   assert.match(workflow, /publisher\.mjs publish uniswap-sdk/);
-  assert.match(workflow, /npm run check/);
+  const fullCheck = workflow.search(/^\s*- run: npm run check$/m);
+  assert.notEqual(fullCheck, -1, 'publish workflow must run the full check');
+  assert.ok(fullCheck < workflow.indexOf('publisher.mjs prepare uniswap-sdk'), 'the full check must run before artifacts are prepared');
   assert.doesNotMatch(workflow, /npm publish/);
 });
 test('publish workflow authenticates via npm OIDC trusted publishing, not a static token', () => {

@@ -26,6 +26,7 @@ describe('selective provider subscriptions', () => {
     const pools = [pool(4), pool(5), pool(6), pool(7, 20n), pool(4)];
     const plans = buildV4PoolSubscriptions(provider, pools, options);
     expect(plans).toHaveLength(6);
+    for (const plan of plans) expect(plan).toMatchObject({ chainId: 4663, address: provider.poolManager, toBlock: 30n });
     expect(plans.every(plan => plan.topics[1].length <= 2 && plan.topics[1].length > 0)).toBe(true);
     expect(new Set(plans.flatMap(plan => plan.topics[1]))).toEqual(new Set(pools.map(p => p.poolId)));
     expect(plans.map(plan => plan.fromBlock)).toEqual([12n, 12n, 12n, 12n, 20n, 20n]);
@@ -33,19 +34,19 @@ describe('selective provider subscriptions', () => {
     expect(buildV4PoolSubscriptions(provider, [pool(4, 31n)], options)).toEqual([]);
   });
   it('rejects cross-provider, cross-chain, forged-key, and foreign-registration identities', () => {
-    for (const mutate of [
-      (p: V4ProviderPool) => { p.providerId = 'other'; },
-      (p: V4ProviderPool) => { p.deploymentId = 'other'; },
-      (p: V4ProviderPool) => { p.chainId = 1; },
-      (p: V4ProviderPool) => { p.poolManager = addr(9); },
-      (p: V4ProviderPool) => { p.key.hooks = addr(9); },
-      (p: V4ProviderPool) => { p.poolId = hash(9); },
-      (p: V4ProviderPool) => { p.membership.sourceAddress = addr(9); },
-      (p: V4ProviderPool) => { p.membership.blockNumber = 9n; },
-      (p: V4ProviderPool) => { p.membership.blockHash = hash(0); },
-    ]) {
+    for (const [mutate, message] of [
+      [(p: V4ProviderPool) => { p.providerId = 'other'; }, 'different provider deployment'],
+      [(p: V4ProviderPool) => { p.deploymentId = 'other'; }, 'different provider deployment'],
+      [(p: V4ProviderPool) => { p.chainId = 1; }, 'different provider deployment'],
+      [(p: V4ProviderPool) => { p.poolManager = addr(9); }, 'different provider deployment'],
+      [(p: V4ProviderPool) => { p.key.hooks = addr(9); p.poolId = getV4PoolId(p.key); }, 'unreviewed provider hook'],
+      [(p: V4ProviderPool) => { p.poolId = hash(9); }, 'differs from its full key'],
+      [(p: V4ProviderPool) => { p.membership.sourceAddress = addr(9); }, 'different discovery source'],
+      [(p: V4ProviderPool) => { p.membership.blockNumber = 9n; }, 'predates deployment'],
+      [(p: V4ProviderPool) => { p.membership.blockHash = hash(0); }, 'nonzero bytes32 hash'],
+    ] as const) {
       const value = pool(); mutate(value);
-      expect(() => verifyV4ProviderPool(provider, value)).toThrow();
+      expect(() => verifyV4ProviderPool(provider, value)).toThrow(message);
     }
   });
   it('uses the canonical indexed topic for each standard pool event', () => {

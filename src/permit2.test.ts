@@ -333,6 +333,7 @@ describe('Permit2 PermitSingle signature verification', () => {
         data: encodeFunctionData({ abi: erc1271Abi, functionName: 'isValidSignature', args: [hashTypedData(typedData), signature] }),
         blockNumber: 9n,
       });
+      expect(client.getCode).toHaveBeenCalledWith({ address: account.address, blockNumber: 9n });
     }
     // A wrapped ERC-6492 signature is refused before asking the owner, even one that would accept it.
     const wrappedClient = contractClient(magicWord);
