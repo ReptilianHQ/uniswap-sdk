@@ -140,11 +140,14 @@ describe('v4 observations and quotes', () => {
     expect(decodeFunctionData({ abi: v4QuoterAbi, data: calls.at(-1)!.data }).args?.[0]).toMatchObject({ zeroForOne: false });
   });
   it('keeps failed quotes separate from valid zero output and preserves batch order', async () => {
-    const { client } = fixture({ failAmount: 3n });
-    const result = await quoteV4Batch(client, deployment, key, [1n, 2n, 3n].map(amountIn => ({ ...input, amountIn })), { concurrency: 2 });
+    const { client } = fixture({ failAmount: 4n });
+    const result = await quoteV4Batch(client, deployment, key, [1n, 2n, 3n, 4n, 5n].map(amountIn => ({ ...input, amountIn })), { concurrency: 2 });
+    expect(result).toHaveLength(5);
     expect(result[0]).toMatchObject({ status: 'success', quote: { amountOut: 0n, blockNumber: 100n } });
-    expect(result[1]).toMatchObject({ status: 'success', quote: { amountIn: 2n, blockNumber: 100n } });
-    expect(result[2]).toMatchObject({ status: 'failure', index: 2, error: { code: 'QUOTE_FAILED' } });
+    expect(result[2]).toMatchObject({ status: 'success', quote: { amountIn: 3n, blockNumber: 100n } });
+    // Second in its chunk and followed by another chunk.
+    expect(result[3]).toMatchObject({ status: 'failure', index: 3, error: { code: 'QUOTE_FAILED' } });
+    expect(result[4]).toMatchObject({ status: 'success', quote: { amountIn: 5n, blockNumber: 100n } });
   });
   it('rejects invalid quote inputs before eth_call', async () => {
     const { client, calls } = fixture();
