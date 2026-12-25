@@ -14,7 +14,7 @@ const key: V4PoolKey = { currency0: zeroAddress, currency1: token, fee: 3000, ti
 const input = { currencyIn: token, amountIn: 5n, hookData: '0x1234' as Hex, account };
 
 // Real viem encoding/decoding over a deterministic JSON-RPC transport, not mocked generics.
-function fixture(options: { chainId?: number; manager?: Address; failAmount?: bigint; uninitialized?: boolean; failWord?: number; failTick?: number } = {}) {
+function fixture(options: { chainId?: number; manager?: Address; quoterManager?: Address; failAmount?: bigint; uninitialized?: boolean; failWord?: number; failTick?: number } = {}) {
   const calls: { to: Address; data: Hex; from?: Address; block: unknown }[] = [];
   const client = createPublicClient({ transport: custom({ request: async ({ method, params }) => {
     if (method === 'eth_chainId') return `0x${(options.chainId ?? deployment.chainId).toString(16)}`;
@@ -23,7 +23,7 @@ function fixture(options: { chainId?: number; manager?: Address; failAmount?: bi
     const [call, block] = params as [{ to: Address; data: Hex; from?: Address }, unknown];
     calls.push({ ...call, block });
     const decoded = decodeFunctionData({ abi: [...v4StateViewAbi, ...v4QuoterAbi], data: call.data });
-    if (decoded.functionName === 'poolManager') return encodeFunctionResult({ abi: v4StateViewAbi, functionName: 'poolManager', result: options.manager ?? deployment.poolManager });
+    if (decoded.functionName === 'poolManager') return encodeFunctionResult({ abi: v4StateViewAbi, functionName: 'poolManager', result: (call.to === deployment.quoter ? options.quoterManager : options.manager) ?? deployment.poolManager });
     if (decoded.functionName === 'getSlot0') return encodeFunctionResult({ abi: v4StateViewAbi, functionName: 'getSlot0', result: [options.uninitialized ? 0n : 1n << 96n, 0, 1000, 3000] });
     if (decoded.functionName === 'getLiquidity') return encodeFunctionResult({ abi: v4StateViewAbi, functionName: 'getLiquidity', result: 500n });
     if (decoded.functionName === 'quoteExactInputSingle') {
@@ -118,6 +118,11 @@ describe('v4 observations and quotes', () => {
     await expect(readV4Pool(wrong.client, deployment, key)).rejects.toMatchObject({ code: 'CHAIN_MISMATCH' });
     expect(wrong.calls).toHaveLength(0);
     await expect(readV4Pool(fixture({ manager: account }).client, deployment, key)).rejects.toMatchObject({ code: 'DEPLOYMENT_MISMATCH' });
+    const wrongQuoter = { quoterManager: account };
+    await expect(readV4Pool(fixture(wrongQuoter).client, deployment, key)).resolves.toMatchObject({ liquidity: 500n });
+    await expect(quoteV4ExactInput(fixture(wrongQuoter).client, deployment, key, input)).rejects.toMatchObject({ code: 'DEPLOYMENT_MISMATCH' });
+    await expect(verifyV4DeploymentWiring(fixture(wrongQuoter).client, deployment)).rejects.toMatchObject({ code: 'DEPLOYMENT_MISMATCH' });
+    await expect(verifyV4DeploymentWiring(fixture({ manager: account }).client, deployment)).rejects.toMatchObject({ code: 'DEPLOYMENT_MISMATCH' });
     await expect(readV4Pool(fixture({ uninitialized: true }).client, deployment, key)).rejects.toMatchObject({ code: 'POOL_NOT_FOUND' });
   });
   it('preserves hook data, account, direction, ERC20 quote currencies, and block', async () => {
@@ -126,6 +131,7 @@ describe('v4 observations and quotes', () => {
     const quote = await quoteV4ExactInput(client, deployment, hookedKey, input, { blockNumber: 80n });
     expect(quote).toMatchObject({ currencyIn: token, currencyOut: other, amountOut: 7n, hookData: '0x1234', blockNumber: 80n });
     const call = calls.at(-1)!;
+    expect(call.to).toBe(deployment.quoter);
     expect(call.from?.toLowerCase()).toBe(account);
     expect(call.block).toBe('0x50');
     expect(decodeFunctionData({ abi: v4QuoterAbi, data: call.data }).args?.[0]).toMatchObject({ zeroForOne: true, hookData: '0x1234' });
@@ -134,11 +140,14 @@ describe('v4 observations and quotes', () => {
     expect(decodeFunctionData({ abi: v4QuoterAbi, data: calls.at(-1)!.data }).args?.[0]).toMatchObject({ zeroForOne: false });
   });
   it('keeps failed quotes separate from valid zero output and preserves batch order', async () => {
-    const { client } = fixture({ failAmount: 2n });
-    const result = await quoteV4Batch(client, deployment, key, [1n, 2n, 3n].map(amountIn => ({ ...input, amountIn })), { concurrency: 2 });
+    const { client } = fixture({ failAmount: 4n });
+    const result = await quoteV4Batch(client, deployment, key, [1n, 2n, 3n, 4n, 5n].map(amountIn => ({ ...input, amountIn })), { concurrency: 2 });
+    expect(result).toHaveLength(5);
     expect(result[0]).toMatchObject({ status: 'success', quote: { amountOut: 0n, blockNumber: 100n } });
-    expect(result[1]).toMatchObject({ status: 'failure', index: 1, error: { code: 'QUOTE_FAILED' } });
     expect(result[2]).toMatchObject({ status: 'success', quote: { amountIn: 3n, blockNumber: 100n } });
+    // Second in its chunk and followed by another chunk.
+    expect(result[3]).toMatchObject({ status: 'failure', index: 3, error: { code: 'QUOTE_FAILED' } });
+    expect(result[4]).toMatchObject({ status: 'success', quote: { amountIn: 5n, blockNumber: 100n } });
   });
   it('rejects invalid quote inputs before eth_call', async () => {
     const { client, calls } = fixture();

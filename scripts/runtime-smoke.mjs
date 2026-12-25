@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { poolKeyFromCurrencies, getV4PoolId } from '../dist/v4.js';
 import '../dist/errors.js';
@@ -55,6 +56,11 @@ const routed = encodeUniversalRouterExecute({
   deadline: 9_999_999_999n,
 });
 assert.equal(decodeUniversalRouterExecute(routed).commands[0].command, 0x0a);
+
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const entries = Object.keys(manifest.exports).filter(entry => manifest.exports[entry].import);
+assert.ok(entries.length > 0, 'package.json must declare importable entries');
+for (const entry of entries) await import(manifest.name + entry.slice(1));
 
 const require = createRequire(import.meta.url);
 const { Ether, Token } = require('@uniswap/sdk-core');

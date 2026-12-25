@@ -47,6 +47,13 @@ test('accepts only the public artifact bound to the immutable main release tag',
     versionAtTag: '0.13.0',
     belongsToMain: false,
   }), /does not belong to main/);
+  assert.throws(() => assertMirrorIdentity({
+    manifest,
+    releaseTag: 'uniswap-sdk-v0.13.0',
+    taggedCommit: 'b'.repeat(40),
+    versionAtTag: '0.13.0',
+    belongsToMain: true,
+  }), /source identity differs from the release tag/);
 });
 
 test('public registry lookup never forwards GitHub Packages credentials', async () => {

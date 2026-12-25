@@ -114,10 +114,36 @@ describe('Universal Router default commands and sub-plans', () => {
   const rawSubPlan = (commands: Hex, inputs: readonly Hex[]) => encodeAbiParameters(subPlanParams, [commands, inputs]);
   const withSubPlan = (input: Hex) => withCommandBytes('0x0a21', [permitInput, input]);
 
+  it('uses the command bytes of the reviewed Commands.sol', () => {
+    expect(C).toEqual({
+      V3_SWAP_EXACT_IN: 0x00,
+      V3_SWAP_EXACT_OUT: 0x01,
+      PERMIT2_TRANSFER_FROM: 0x02,
+      PERMIT2_PERMIT_BATCH: 0x03,
+      SWEEP: 0x04,
+      TRANSFER: 0x05,
+      PAY_PORTION: 0x06,
+      PAY_PORTION_FULL_PRECISION: 0x07,
+      V2_SWAP_EXACT_IN: 0x08,
+      V2_SWAP_EXACT_OUT: 0x09,
+      PERMIT2_PERMIT: 0x0a,
+      WRAP_ETH: 0x0b,
+      UNWRAP_WETH: 0x0c,
+      PERMIT2_TRANSFER_FROM_BATCH: 0x0d,
+      BALANCE_CHECK_ERC20: 0x0e,
+      V4_SWAP: 0x10,
+      V3_POSITION_MANAGER_PERMIT: 0x11,
+      V3_POSITION_MANAGER_CALL: 0x12,
+      V4_INITIALIZE_POOL: 0x13,
+      V4_POSITION_MANAGER_CALL: 0x14,
+      EXECUTE_SUB_PLAN: 0x21,
+      ACROSS_V4_DEPOSIT_V3: 0x40,
+    });
+  });
+
   it('defaults to a swap-focused allowlist and requires opting into everything else', () => {
     expect([...UNIVERSAL_ROUTER_DEFAULT_COMMANDS].sort((a, b) => a - b)).toEqual([
-      C.V3_SWAP_EXACT_IN, C.V3_SWAP_EXACT_OUT, C.SWEEP, C.PAY_PORTION, C.V2_SWAP_EXACT_IN, C.V2_SWAP_EXACT_OUT,
-      C.PERMIT2_PERMIT, C.WRAP_ETH, C.UNWRAP_WETH, C.BALANCE_CHECK_ERC20, C.V4_SWAP,
+      0x00, 0x01, 0x04, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0e, 0x10,
     ]);
     const outside = Object.values(C).filter(command => !UNIVERSAL_ROUTER_DEFAULT_COMMANDS.includes(command));
     expect(outside).toEqual(expect.arrayContaining([C.EXECUTE_SUB_PLAN, C.ACROSS_V4_DEPOSIT_V3, C.TRANSFER, C.PERMIT2_TRANSFER_FROM, C.V4_POSITION_MANAGER_CALL]));

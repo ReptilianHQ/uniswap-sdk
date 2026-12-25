@@ -21,6 +21,8 @@ const manager = '0x1111111111111111111111111111111111111111' as Address;
 const token = '0x2222222222222222222222222222222222222222' as Address;
 const recipient = '0x3333333333333333333333333333333333333333' as Address;
 
+const multicall = (calls: readonly `0x${string}`[]) => encodeFunctionData({ abi: v3PositionManagerAbi, functionName: 'multicall', args: [calls] });
+
 describe('Uniswap v3 transaction boundary', () => {
   it('builds approval material that is independently reviewable', () => {
     const material = buildV3ApprovalTransaction(token, manager, 50n);
@@ -47,13 +49,14 @@ describe('Uniswap v3 transaction boundary', () => {
   });
 
   it('requires compound call ordering and matching position identity', () => {
-    const material = buildV3CompoundTransaction({
-      manager,
-      recipient,
-      params: { tokenId: 42n, amount0Desired: 10n, amount1Desired: 20n, amount0Min: 9n, amount1Min: 18n, deadline: 1000n },
-    });
+    const params = { tokenId: 42n, amount0Desired: 10n, amount1Desired: 20n, amount0Min: 9n, amount1Min: 18n, deadline: 1000n };
+    const material = buildV3CompoundTransaction({ manager, recipient, params });
     expect(() => reviewV3CompoundCalldata(material.data, recipient, 42n)).not.toThrow();
     expect(() => reviewV3CompoundCalldata(material.data, recipient, 43n)).toThrowError(/position/);
+    const [collect, increase] = material.calls;
+    const otherIncrease = buildV3IncreaseLiquidityTransaction({ manager, params: { ...params, tokenId: 43n } }).data;
+    expect(() => reviewV3CompoundCalldata(multicall([increase, collect]), recipient, 42n)).toThrowError(/not a reviewed collect call/);
+    expect(() => reviewV3CompoundCalldata(multicall([collect, otherIncrease]), recipient, 42n)).toThrowError(/deposit transaction targets a different position NFT/);
   });
 
   it('rejects extra, duplicate, and reordered mint calls', () => {
@@ -72,9 +75,16 @@ describe('Uniswap v3 transaction boundary', () => {
     };
     const built = buildV3MintPositionTransaction({ manager, params, initialize: { sqrtPriceX96: 2n ** 96n } });
     const collect = buildV3CollectTransaction({ manager, tokenId: 42n, recipient }).data;
-    const outer = (calls: readonly `0x${string}`[]) => encodeFunctionData({ abi: v3PositionManagerAbi, functionName: 'multicall', args: [calls] });
-    for (const calls of [[...built.calls, collect], [built.calls[1], built.calls[1]], [built.calls[1], built.calls[0]]]) {
-      expect(() => reviewV3MintPositionCalldata(outer(calls), { token0: token, token1: manager, recipient })).toThrowError(/Mint/);
+    const [initialize, mint] = built.calls;
+    const expected = { token0: token, token1: manager, recipient };
+    expect(reviewV3MintPositionCalldata(multicall([initialize, mint]), expected)).toEqual(params);
+    for (const [calls, message] of [
+      [[initialize, mint, collect], /only an optional pool initialization/],
+      [[collect, initialize, mint], /only an optional pool initialization/],
+      [[mint, mint], /unreviewed call before the position mint/],
+      [[mint, initialize], /must end with one position mint/],
+    ] as const) {
+      expect(() => reviewV3MintPositionCalldata(multicall(calls), expected)).toThrowError(message);
     }
   });
 

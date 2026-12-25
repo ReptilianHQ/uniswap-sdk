@@ -26,19 +26,44 @@ const deployment: UniswapV3Deployment = {
   },
 };
 
+/** Answers each read by contract and function, so a read sent to the wrong contract fails. */
+function wiredReads(contracts: object, wiring: Readonly<Record<string, unknown>>) {
+  return vi.fn(async ({ address, functionName }: { address: string; functionName: string }) => {
+    const path = `${Object.entries(contracts).find(([, contract]) => contract === address)?.[0]}.${functionName}`;
+    if (!(path in wiring)) throw new Error(`Unexpected read ${path}`);
+    return wiring[path];
+  });
+}
+
 describe('Uniswap v3 compatibility', () => {
   it('checks chain, runtime code hashes, and position-manager wiring', async () => {
     const client = {
       getChainId: vi.fn().mockResolvedValue(deployment.chainId),
       getBytecode: vi.fn().mockResolvedValue(bytecode),
-      readContract: vi.fn()
-        .mockResolvedValueOnce(deployment.contracts.factory)
-        .mockResolvedValueOnce(deployment.contracts.wrappedNative),
+      readContract: wiredReads(deployment.contracts, {
+        'nonfungiblePositionManager.factory': deployment.contracts.factory,
+        'nonfungiblePositionManager.WETH9': deployment.contracts.wrappedNative,
+      }),
     };
     const report = await verifyUniswapV3Compatibility(client as never, deployment);
     expect(report.chainId).toBe(46_630);
     expect(report.contractsWithCode).toHaveLength(6);
     expect(report.runtimeCodeHashes.factory).toBe(runtimeCodeHash);
+  });
+
+  it('rejects a position manager wired to a different factory', async () => {
+    const client = {
+      getChainId: vi.fn().mockResolvedValue(deployment.chainId),
+      getBytecode: vi.fn().mockResolvedValue(bytecode),
+      readContract: wiredReads(deployment.contracts, {
+        'nonfungiblePositionManager.factory': deployment.contracts.multicall3,
+        'nonfungiblePositionManager.WETH9': deployment.contracts.wrappedNative,
+      }),
+    };
+    await expect(verifyUniswapV3Compatibility(client as never, deployment)).rejects.toMatchObject({
+      code: 'DEPLOYMENT_MISMATCH',
+      path: 'positionManager.factory',
+    });
   });
 
   it('rejects runtime code drift before checking wiring', async () => {
@@ -67,9 +92,10 @@ describe('Uniswap v3 compatibility', () => {
     const client = {
       getChainId: vi.fn().mockResolvedValue(arcV3.chainId),
       getBytecode: vi.fn().mockResolvedValue(bytecode),
-      readContract: vi.fn()
-        .mockResolvedValueOnce(arcV3.contracts.factory)
-        .mockResolvedValueOnce(arcV3.positionManagerWiring.wrappedNative),
+      readContract: wiredReads(arcV3.contracts, {
+        'nonfungiblePositionManager.factory': arcV3.contracts.factory,
+        'nonfungiblePositionManager.WETH9': arcV3.positionManagerWiring.wrappedNative,
+      }),
     };
     const report = await verifyUniswapV3Compatibility(client as never, arcV3);
     expect(report.chainId).toBe(5_042);
@@ -81,9 +107,10 @@ describe('Uniswap v3 compatibility', () => {
     const client = {
       getChainId: vi.fn().mockResolvedValue(arcV3.chainId),
       getBytecode: vi.fn().mockResolvedValue(bytecode),
-      readContract: vi.fn()
-        .mockResolvedValueOnce(arcV3.contracts.factory)
-        .mockResolvedValueOnce(arcV3.contracts.wrappedNative),
+      readContract: wiredReads(arcV3.contracts, {
+        'nonfungiblePositionManager.factory': arcV3.contracts.factory,
+        'nonfungiblePositionManager.WETH9': arcV3.contracts.wrappedNative,
+      }),
     };
     await expect(verifyUniswapV3Compatibility(client as never, arcV3)).rejects.toMatchObject({
       code: 'DEPLOYMENT_MISMATCH',
@@ -104,22 +131,22 @@ const arcDeployment: UniswapV4Deployment = {
   },
 };
 
-function arcClient(overrides: Record<string, unknown> = {}, wiring: readonly unknown[] = [
-  arcDeployment.contracts.poolManager,
-  arcDeployment.contracts.poolManager,
-  arcDeployment.contracts.poolManager,
-  arcDeployment.contracts.permit2,
-  arcDeployment.positionManagerWiring.wrappedNative,
-  arcDeployment.positionManagerWiring.tokenDescriptor,
-  arcDeployment.positionManagerWiring.unsubscribeGasLimit,
-]) {
-  const readContract = vi.fn();
-  for (const value of wiring) readContract.mockResolvedValueOnce(value);
+const arcWiring = {
+  'stateView.poolManager': arcDeployment.contracts.poolManager,
+  'quoter.poolManager': arcDeployment.contracts.poolManager,
+  'positionManager.poolManager': arcDeployment.contracts.poolManager,
+  'positionManager.permit2': arcDeployment.contracts.permit2,
+  'positionManager.WETH9': arcDeployment.positionManagerWiring.wrappedNative,
+  'positionManager.tokenDescriptor': arcDeployment.positionManagerWiring.tokenDescriptor,
+  'positionManager.unsubscribeGasLimit': arcDeployment.positionManagerWiring.unsubscribeGasLimit,
+};
+
+function arcClient(overrides: Record<string, unknown> = {}, wiring: Readonly<Record<string, unknown>> = arcWiring) {
   return {
     getChainId: vi.fn().mockResolvedValue(arcDeployment.chainId),
     getBlock: vi.fn().mockResolvedValue({ hash: arcDeployment.referenceBlock.hash }),
     getBytecode: vi.fn().mockResolvedValue(bytecode),
-    readContract,
+    readContract: wiredReads(arcDeployment.contracts, wiring),
     ...overrides,
   };
 }
@@ -181,25 +208,15 @@ describe('Uniswap v4 compatibility', () => {
   });
 
   it.each([
-    ['stateView.poolManager', 0, arcDeployment.contracts.permit2],
-    ['quoter.poolManager', 1, arcDeployment.contracts.permit2],
-    ['positionManager.poolManager', 2, arcDeployment.contracts.permit2],
-    ['positionManager.permit2', 3, arcDeployment.contracts.poolManager],
-    ['positionManager.WETH9', 4, arcDeployment.contracts.poolManager],
-    ['positionManager.tokenDescriptor', 5, arcDeployment.contracts.poolManager],
-    ['positionManager.unsubscribeGasLimit', 6, 1n],
-  ] as const)('rejects %s wiring drift at the pinned block', async (path, index, wrongValue) => {
-    const wiring: unknown[] = [
-      arcDeployment.contracts.poolManager,
-      arcDeployment.contracts.poolManager,
-      arcDeployment.contracts.poolManager,
-      arcDeployment.contracts.permit2,
-      arcDeployment.positionManagerWiring.wrappedNative,
-      arcDeployment.positionManagerWiring.tokenDescriptor,
-      arcDeployment.positionManagerWiring.unsubscribeGasLimit,
-    ];
-    wiring[index] = wrongValue;
-    const client = arcClient({}, wiring);
+    ['stateView.poolManager', arcDeployment.contracts.permit2],
+    ['quoter.poolManager', arcDeployment.contracts.permit2],
+    ['positionManager.poolManager', arcDeployment.contracts.permit2],
+    ['positionManager.permit2', arcDeployment.contracts.poolManager],
+    ['positionManager.WETH9', arcDeployment.contracts.poolManager],
+    ['positionManager.tokenDescriptor', arcDeployment.contracts.poolManager],
+    ['positionManager.unsubscribeGasLimit', 1n],
+  ] as const)('rejects %s wiring drift at the pinned block', async (path, wrongValue) => {
+    const client = arcClient({}, { ...arcWiring, [path]: wrongValue });
     await expect(verifyUniswapV4Compatibility(client as never, arcDeployment)).rejects.toMatchObject({
       code: 'DEPLOYMENT_MISMATCH',
       path,

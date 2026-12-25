@@ -11,5 +11,6 @@ describe('Uniswap v3 receipt evidence', () => {
     const topics = encodeEventTopics({ abi: v3PositionManagerEventAbi, eventName: 'Transfer', args: { from: zeroAddress, to: recipient, tokenId: 42n } });
     expect(findV3MintedPositionTokenId({ logs: [{ address: manager, data: '0x', topics }], manager, recipient })).toBe(42n);
     expect(() => findV3MintedPositionTokenId({ logs: [{ address: recipient, data: '0x', topics }], manager, recipient })).toThrowError(/position NFT/);
+    expect(() => findV3MintedPositionTokenId({ logs: [{ address: manager, data: '0x', topics }], manager, recipient: manager })).toThrowError(/position NFT/);
   });
 });
