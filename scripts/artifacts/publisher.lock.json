@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.5",
+  "version": "1.2.6",
   "source": "ReptilianHQ/reptilian:scripts/artifacts",
   "files": {
-    "publisher.mjs": "6a0a3390eb4dc228b2a950ae3aade28405f9fbf63e8298c8ecba976f427ba841",
+    "publisher.mjs": "2e7818d9e74029588e4976e01f27859a0b9571ce94030aebd7fb98d517ee5d05",
     "publisher.test.mjs": "0e7ede217193eb87579b804f9a57636c9b649782c26d934abe37e684e76a5d4f",
-    "check.mjs": "dbf5de7cca3927fe7d36d6bbb191168ebc4791fd9a890d17527216514e818cec"
+    "check.mjs": "cd91dce697996b84464021663003d8100bb7a1ec1e677dc7628a585d3b9bdd4f"
   }
 }

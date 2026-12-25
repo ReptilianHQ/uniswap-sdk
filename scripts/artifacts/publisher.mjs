@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const PUBLISHER_VERSION = '1.2.5';
+export const PUBLISHER_VERSION = '1.2.6';
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const run = (cmd, args, cwd = process.cwd()) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const safePath = value => typeof value === 'string' && value.length > 0 && !value.startsWith('/') && !value.includes('\\') && !value.split('/').includes('..');
@@ -228,7 +228,11 @@ export function prepare(group, destination, repoRoot) {
       if (group.pack === 'npm') {
         run('npm', ['pack', '--ignore-scripts', '--cache', join(staging, 'npm-cache'), '--pack-destination', staging], join(repoRoot, pkg.path));
       } else {
-        run('pnpm', ['pack', '--pack-destination', staging], join(repoRoot, pkg.path));
+        const packArgs = ['pack', '--pack-destination', staging];
+        if ((source.bundledDependencies ?? []).length > 0) {
+          packArgs.splice(1, 0, '--config.node-linker=hoisted');
+        }
+        run('pnpm', packArgs, join(repoRoot, pkg.path));
       }
       const archives = readdirSync(staging).filter(name => name.endsWith('.tgz'));
       assert.equal(archives.length, 1);
